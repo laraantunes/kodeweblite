@@ -29,14 +29,11 @@ try {
             }
             
             if (empty($zipUrl)) {
-                // Fallback to source zip if release asset doesn't explicitly match
-                $zipUrl = $releaseData['zipball_url'] ?? '';
-                if (empty($zipUrl)) {
-                    throw new Exception("Nenhum arquivo de build (.zip) encontrado na última versão.");
-                }
+                // GitHub's zipball has an extra top folder and can't be extracted over the app
+                throw new Exception("Esta versão não tem o .zip do app anexado; nada foi alterado.");
             }
             
-            $tempZip = $rootDir . '/kodeweblite-release-temp.zip';
+            $tempZip = $rootDir . '/data/kodeweblite-release-temp.zip';
             
             // Usando cURL para baixar o ZIP
             $ch = curl_init($zipUrl);
@@ -56,15 +53,49 @@ try {
             }
             
             $zip = new ZipArchive;
-            if ($zip->open($tempZip) === TRUE) {
-                $zip->extractTo($rootDir);
+            if ($zip->open($tempZip) !== TRUE) {
+                if (file_exists($tempZip)) unlink($tempZip);
+                throw new Exception("Falha ao abrir o arquivo .zip da atualização.");
+            }
+
+            // The release zip must have the app at its root; never touch local data, keys or connections.
+            $names = [];
+            $hasConfig = false;
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = $zip->getNameIndex($i);
+                if ($name === 'config.php') $hasConfig = true;
+                if (strpos($name, '..') !== false || $name[0] === '/' || strpos($name, ':') !== false
+                    || preg_match('#^(data|connections|shared)/#', $name) || in_array($name, ['.env', '.key'], true)) {
+                    continue;
+                }
+                $names[] = $name;
+            }
+            if (!$hasConfig) {
                 $zip->close();
                 unlink($tempZip);
-                echo json_encode(['success' => true, 'message' => 'Aplicação atualizada para a ' . $releaseData['tag_name']]);
-            } else {
-                if (file_exists($tempZip)) unlink($tempZip);
-                throw new Exception("Falha ao extrair o arquivo .zip da atualização.");
+                throw new Exception("O .zip da versão não tem o formato esperado; nada foi alterado.");
             }
+
+            // Backup of the current app files, so a bad release can be undone by hand.
+            $backupFile = $rootDir . '/data/backup-' . preg_replace('/[^A-Za-z0-9._-]/', '', $app_version ?? 'old') . '-' . date('Ymd-His') . '.zip';
+            $backup = new ZipArchive;
+            if ($backup->open($backupFile, ZipArchive::CREATE) === TRUE) {
+                $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($rootDir, FilesystemIterator::SKIP_DOTS));
+                foreach ($it as $f) {
+                    $rel = str_replace('\\', '/', substr($f->getPathname(), strlen($rootDir) + 1));
+                    if (preg_match('#^(data|connections|shared|vendor|\.git)/#', $rel) || in_array($rel, ['.env', '.key'], true)) continue;
+                    $backup->addFile($f->getPathname(), $rel);
+                }
+                $backup->close();
+            }
+
+            $ok = $zip->extractTo($rootDir, $names);
+            $zip->close();
+            unlink($tempZip);
+            if (!$ok) {
+                throw new Exception("Falha ao extrair a atualização. Há um backup em data/.");
+            }
+            echo json_encode(['success' => true, 'message' => 'Aplicação atualizada para a ' . $releaseData['tag_name']]);
             break;
 
         default:

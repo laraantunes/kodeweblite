@@ -43,7 +43,7 @@ try {
                 $id = uniqid('ftp_conn_');
             } else {
                 if (empty($password)) {
-                    $existingFile = $rootDir . '/connections/' . $id . '.enc';
+                    $existingFile = connection_file($id);
                     if (file_exists($existingFile)) {
                         $encData = file_get_contents($existingFile);
                         $decData = KodeWebEncryption::decrypt($encData);
@@ -73,7 +73,7 @@ try {
             $jsonString = json_encode($connectionData);
             $encrypted = KodeWebEncryption::encrypt($jsonString);
             
-            if (file_put_contents($connections_dir . '/' . $id . '.enc', $encrypted) === false) {
+            if (file_put_contents(connection_file($id), $encrypted) === false) {
                 throw new Exception("Erro ao salvar arquivo de conexão FTP.");
             }
             
@@ -85,7 +85,7 @@ try {
             if (empty($id)) {
                 throw new Exception("ID de conexão inválido.");
             }
-            $file = $rootDir . '/connections/' . $id . '.enc';
+            $file = connection_file($id);
             if (file_exists($file)) {
                 unlink($file);
             }

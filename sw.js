@@ -66,7 +66,6 @@ self.addEventListener('fetch', (e) => {
         return;
     }
     
-    const url = new URL(e.request.url);
     
     // Ignore API calls and query strings related to actions to avoid cache mismatches on dynamic actions
     if (url.pathname.includes('/api/') || url.search.includes('action=')) {

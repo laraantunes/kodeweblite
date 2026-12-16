@@ -65,6 +65,7 @@ try {
             if (file_put_contents($auth_file, $encrypted) === false) {
                 throw new Exception("Erro ao salvar arquivo de autenticação.");
             }
+            session_regenerate_id(true);
             echo json_encode(['success' => true]);
             break;
 
@@ -90,10 +91,14 @@ try {
             break;
 
         case 'save_workspace_path':
-            $workspacePath = $_POST['workspace_path'] ?? '';
+            // Quotes and line breaks would break .env (or add other keys to it)
+            $workspacePath = str_replace('\\', '/', trim(str_replace(['"', "\r", "\n"], '', $_POST['workspace_path'] ?? '')));
             
-            if (empty($workspacePath)) {
+            if ($workspacePath === '') {
                 throw new Exception("Caminho do workspace não pode ser vazio.");
+            }
+            if (!is_dir($workspacePath)) {
+                throw new Exception("A pasta informada não existe no servidor.");
             }
             
             $env_file = $rootDir . '/.env';
@@ -121,7 +126,7 @@ try {
             if (empty($envContent) && !$hasLocalEnv) {
                 $envContent = "LOCAL_ENV=0";
             }
-            $envContent .= "\nWORKSPACE_PATH=" . $workspacePath . "\n";
+            $envContent .= "\nWORKSPACE_PATH=\"" . $workspacePath . "\"\n";
             
             if (file_put_contents($env_file, $envContent) === false) {
                 throw new Exception("Falha ao salvar as alterações no arquivo .env.");

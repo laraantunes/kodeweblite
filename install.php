@@ -3,6 +3,13 @@
 
 $auth_file = __DIR__ . '/data/auth.enc';
 $is_installed = file_exists($auth_file);
+
+// Once installed, this page never runs again: user and password are changed in Options
+// (logged in). To start over, delete data/auth.enc on the server.
+if ($is_installed) {
+    header('Location: login.php');
+    exit;
+}
 $message = '';
 $message_type = ''; // 'success' or 'error'
 
@@ -44,8 +51,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             // Create .env
             $env_content = "LOCAL_ENV=" . $is_local . "\n";
+            $workspace = str_replace('\\', '/', trim(str_replace(['"', "\r", "\n"], '', $workspace)));
             if (!empty($workspace)) {
-                $env_content .= "WORKSPACE_PATH=" . $workspace . "\n";
+                $env_content .= "WORKSPACE_PATH=\"" . $workspace . "\"\n";
             }
             file_put_contents(__DIR__ . '/.env', $env_content);
             

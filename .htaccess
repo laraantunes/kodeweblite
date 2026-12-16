@@ -1,0 +1,17 @@
+# Disable directory listing
+Options -Indexes
+
+# Keys, settings and saved connections are never served.
+# Without this, .key + connections/*.enc could be downloaded and every saved password decrypted.
+<FilesMatch "^\.(key|env)$|\.(enc|log|yaml|bak)$|^composer\.(json|lock)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Internal folders: local data, connections, files shared from the phone, dependencies
+RedirectMatch 403 (?i)^.*/(data|connections|shared|vendor|\.git)(/|$)

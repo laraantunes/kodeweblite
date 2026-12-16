@@ -22,18 +22,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = $_POST['username'] ?? '';
     $password = $_POST['password'] ?? '';
 
-    if (empty($username) || empty($password)) {
+    // Brute-force limit: 5 wrong attempts per IP every 15 minutes.
+    $attempts_file = __DIR__ . '/data/login_attempts.json';
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $attempts = file_exists($attempts_file) ? (json_decode(file_get_contents($attempts_file), true) ?: []) : [];
+    $now = time();
+    foreach ($attempts as $k => $list) {
+        $attempts[$k] = array_values(array_filter((array)$list, fn($t) => $t > $now - 900));
+        if (!$attempts[$k]) unset($attempts[$k]);
+    }
+    $blocked = count($attempts[$ip] ?? []) >= 5;
+
+    if ($blocked) {
+        $error = 'Muitas tentativas. Aguarde 15 minutos e tente de novo.';
+    } elseif (empty($username) || empty($password)) {
         $error = 'Por favor, preencha todos os campos.';
     } else {
         $encData = file_get_contents($auth_file);
         $decData = KodeWebEncryption::decrypt($encData);
         if ($decData) {
             $authData = json_decode($decData, true);
-            if ($authData && $username === $authData['username'] && password_verify($password, $authData['password'])) {
+            if ($authData && hash_equals((string)$authData['username'], (string)$username) && password_verify($password, $authData['password'])) {
+                unset($attempts[$ip]);
+                @file_put_contents($attempts_file, json_encode($attempts));
+                session_regenerate_id(true); // new id after login (session fixation)
                 $_SESSION['logged_in'] = true;
                 header("Location: index.php");
                 exit;
             } else {
+                $attempts[$ip][] = $now;
+                @file_put_contents($attempts_file, json_encode($attempts));
                 $error = 'Usuário ou senha incorretos.';
             }
         } else {

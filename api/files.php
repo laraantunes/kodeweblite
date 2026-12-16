@@ -51,7 +51,7 @@ try {
                 $isDir = is_dir($fullPath);
                 
                 // Get path relative to WORKSPACE_ROOT
-                $itemRelPath = ltrim(str_replace(WORKSPACE_ROOT, '', $fullPath), DIRECTORY_SEPARATOR);
+                $itemRelPath = get_relative_path($fullPath);
                 
                 $items[] = [
                     'name' => $file,
@@ -124,12 +124,20 @@ try {
             
             header('Content-Type: ' . $mimeType);
             header('Content-Length: ' . filesize($absPath));
+            header('X-Content-Type-Options: nosniff');
+            // SVG/HTML opened from the workspace must not run scripts with the Lite session
+            if (in_array($ext, ['svg', 'html', 'htm', 'xhtml', 'xml'], true)) {
+                header("Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'");
+            }
             readfile($absPath);
             exit;
 
         case 'file_save':
             $relativePath = $_POST['path'] ?? '';
-            $absPath = get_absolute_path($relativePath);
+            $absPath = get_item_path($relativePath);
+            if (is_dir($absPath)) {
+                throw new Exception("O caminho é uma pasta.");
+            }
             
             // Ensure parent directory exists
             $parentDir = dirname($absPath);
@@ -160,8 +168,9 @@ try {
                 throw new Exception("O nome não pode ser vazio.");
             }
             
+            $name = valid_item_name($name);
             $absParent = get_absolute_path($parentPath);
-            $absPath = $absParent . DIRECTORY_SEPARATOR . $name;
+            $absPath = rtrim($absParent, '/\\') . DIRECTORY_SEPARATOR . $name;
             
             if (file_exists($absPath)) {
                 throw new Exception("Arquivo ou pasta já existe.");
@@ -177,8 +186,7 @@ try {
                 }
             }
             
-            $relPath = ltrim(str_replace(WORKSPACE_ROOT, '', $absPath), DIRECTORY_SEPARATOR);
-            echo json_encode(['success' => true, 'path' => $relPath]);
+            echo json_encode(['success' => true, 'path' => get_relative_path($absPath)]);
             break;
 
         case 'file_rename':
@@ -189,7 +197,11 @@ try {
                 throw new Exception("O novo nome não pode ser vazio.");
             }
             
-            $absPath = get_absolute_path($relativePath);
+            $newName = valid_item_name($newName);
+            $absPath = get_item_path($relativePath);
+            if (!file_exists($absPath) && !is_link($absPath)) {
+                throw new Exception("Item não existe.");
+            }
             $absParent = dirname($absPath);
             $newAbsPath = $absParent . DIRECTORY_SEPARATOR . $newName;
             
@@ -201,24 +213,28 @@ try {
                 throw new Exception("Falha ao renomear.");
             }
             
-            $newRelPath = ltrim(str_replace(WORKSPACE_ROOT, '', $newAbsPath), DIRECTORY_SEPARATOR);
-            echo json_encode(['success' => true, 'path' => $newRelPath]);
+            echo json_encode(['success' => true, 'path' => get_relative_path($newAbsPath)]);
             break;
 
         case 'file_delete':
             $relativePath = $_POST['path'] ?? '';
-            $absPath = get_absolute_path($relativePath);
+            $absPath = get_item_path($relativePath);
             
-            if (!file_exists($absPath)) {
+            if (!file_exists($absPath) && !is_link($absPath)) {
                 throw new Exception("Item não existe.");
             }
             
-            if (is_dir($absPath)) {
+            if (is_link($absPath)) {
+                // A link is removed itself; its target is never touched.
+                if (!(@unlink($absPath) || @rmdir($absPath))) {
+                    throw new Exception("Falha ao remover o link.");
+                }
+            } elseif (is_dir($absPath)) {
                 $deleteDir = function($dirPath) use (&$deleteDir) {
                     $files = array_diff(scandir($dirPath), ['.', '..']);
                     foreach ($files as $file) {
                         $p = $dirPath . DIRECTORY_SEPARATOR . $file;
-                        if (is_dir($p)) {
+                        if (is_dir($p) && !is_link($p)) {
                             $deleteDir($p);
                         } else {
                             @chmod($p, 0777);
@@ -251,7 +267,7 @@ try {
             
             if (!is_dir($base_dir)) {
                 if (file_exists($base_dir)) {
-                    $itemRelPath = ltrim(str_replace(WORKSPACE_ROOT, '', $base_dir), DIRECTORY_SEPARATOR);
+                    $itemRelPath = get_relative_path($base_dir);
                     echo json_encode(['success' => true, 'files' => [['name' => basename($base_dir), 'path' => $itemRelPath]]]);
                 } else {
                     throw new Exception("Diretório ou arquivo não encontrado.");
@@ -274,10 +290,10 @@ try {
                     $isDir = is_dir($fullPath);
                     
                     if ($isDir) {
-                        if (in_array($file, $exclude_dirs)) continue;
+                        if (in_array($file, $exclude_dirs) || is_link($fullPath)) continue;
                         $scan($fullPath);
                     } else {
-                        $itemRelPath = ltrim(str_replace(WORKSPACE_ROOT, '', $fullPath), DIRECTORY_SEPARATOR);
+                        $itemRelPath = get_relative_path($fullPath);
                         $items[] = [
                             'name' => $file,
                             'path' => $itemRelPath

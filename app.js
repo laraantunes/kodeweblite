@@ -1,3 +1,39 @@
+// Names, paths and messages go through escapeHTML before entering HTML; values passed to
+// inline onclick handlers go through jsArg (JSON string, HTML-escaped).
+function escapeHTML(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function jsArg(value) {
+    return escapeHTML(JSON.stringify(String(value ?? '')));
+}
+
+// Every POST to this app carries the session's CSRF token (X-CSRF-Token header).
+(function () {
+    const token = () => (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+    const sameOrigin = (url) => { try { return new URL(url, location.href).origin === location.origin; } catch (e) { return false; } };
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = function (input, init = {}) {
+        const method = ((init && init.method) || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        const url = input instanceof Request ? input.url : String(input);
+        if (method !== 'GET' && method !== 'HEAD' && sameOrigin(url)) {
+            const headers = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
+            if (!headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', token());
+            init = Object.assign({}, init, { headers });
+        }
+        return nativeFetch(input, init);
+    };
+    const nativeOpen = XMLHttpRequest.prototype.open;
+    const nativeSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+        this._kwCsrf = String(method).toUpperCase() !== 'GET' && sameOrigin(url);
+        return nativeOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+        if (this._kwCsrf) this.setRequestHeader('X-CSRF-Token', token());
+        return nativeSend.apply(this, arguments);
+    };
+})();
+
 // app.js - Main Client-Side Controller for KodeWeb Lite
 
 // Application State
@@ -208,7 +244,7 @@ function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
     toast.innerHTML = `
-        <span>${message}</span>
+        <span>${escapeHTML(message)}</span>
         <span style="margin-left: 10px; cursor: pointer;" onclick="this.parentElement.remove()">✕</span>
     `;
 
@@ -316,7 +352,7 @@ function renderMediaView(tab) {
     if (ext === 'pdf') {
         container.innerHTML = `<iframe src="${tab.content}" style="width:100%; height:100%; border:none; background: #fff;"></iframe>`;
     } else {
-        container.innerHTML = `<img src="${tab.content}" style="max-width:100%; max-height:100%; object-fit:contain;" alt="${tab.name}">`;
+        container.innerHTML = `<img src="${tab.content}" style="max-width:100%; max-height:100%; object-fit:contain;" alt="${escapeHTML(tab.name)}">`;
     }
 }
 
@@ -520,7 +556,7 @@ function renderTabs() {
 
         // Content span
         const contentSpan = document.createElement('span');
-        contentSpan.innerHTML = `${icon} ${tab.name}`;
+        contentSpan.textContent = `${icon} ${tab.name}`;
         tabEl.appendChild(contentSpan);
 
         // Close button span programmatically configured
@@ -661,13 +697,13 @@ function renderFileTreeNodes(container, items, parentPath) {
         nodeHeader.innerHTML = `
             <span style="flex:1; display:flex; align-items:center; gap:6px;">
                 <span>${icon}</span>
-                <span>${item.name}</span>
+                <span>${escapeHTML(item.name)}</span>
             </span>
             <span class="actions" style="display:flex; gap:6px;">
-                ${item.is_dir ? `<span onclick="promptCreateItem('${item.path}', true, event)" title="Nova Pasta">📁+</span>` : ''}
-                ${item.is_dir ? `<span onclick="promptCreateItem('${item.path}', false, event)" title="Novo Arquivo">📄+</span>` : ''}
-                <span onclick="promptRenameItem('${item.path}', '${item.name}', event)" title="Renomear">✏️</span>
-                <span onclick="confirmDeleteItem('${item.path}', ${item.is_dir}, event)" title="Excluir" style="color:var(--accent-error);">🗑️</span>
+                ${item.is_dir ? `<span onclick="promptCreateItem(${jsArg(item.path)}, true, event)" title="Nova Pasta">📁+</span>` : ''}
+                ${item.is_dir ? `<span onclick="promptCreateItem(${jsArg(item.path)}, false, event)" title="Novo Arquivo">📄+</span>` : ''}
+                <span onclick="promptRenameItem(${jsArg(item.path)}, ${jsArg(item.name)}, event)" title="Renomear">✏️</span>
+                <span onclick="confirmDeleteItem(${jsArg(item.path)}, ${item.is_dir}, event)" title="Excluir" style="color:var(--accent-error);">🗑️</span>
             </span>
         `;
 
@@ -992,8 +1028,8 @@ function loadFtpConnections() {
                 item.className = 'sidebar-btn';
                 item.style.justifyContent = 'space-between';
                 item.innerHTML = `
-                    <span onclick="connectFtp('${conn.id}', '${conn.name}')" style="display:flex; align-items:center; gap:6px; flex:1;">⚡ ${conn.name}</span>
-                    <span onclick="editFtpConnection('${conn.id}', '${conn.name}', '${conn.host}', '${conn.port}', '${conn.username}')" style="cursor:pointer;" title="Editar">⚙️</span>
+                    <span onclick="connectFtp(${jsArg(conn.id)}, ${jsArg(conn.name)})" style="display:flex; align-items:center; gap:6px; flex:1;">⚡ ${escapeHTML(conn.name)}</span>
+                    <span onclick="editFtpConnection(${jsArg(conn.id)}, ${jsArg(conn.name)}, ${jsArg(conn.host)}, ${jsArg(conn.port)}, ${jsArg(conn.username)})" style="cursor:pointer;" title="Editar">⚙️</span>
                 `;
                 list.appendChild(item);
             });
@@ -1119,7 +1155,7 @@ function loadFtpFiles(path) {
                 const node = document.createElement('div');
                 node.className = `file-tree-node ${item.is_dir ? 'directory' : 'file'}`;
                 let icon = item.is_dir ? '📁' : '📄';
-                node.innerHTML = `<span>${icon}</span> <span>${item.name}</span>`;
+                node.innerHTML = `<span>${icon}</span> <span>${escapeHTML(item.name)}</span>`;
                 
                 node.onclick = () => {
                     if (item.is_dir) {
@@ -1146,7 +1182,7 @@ function loadFtpFiles(path) {
                 container.insertBefore(backNode, container.firstChild);
             }
         } else {
-            container.innerHTML = `<div style="font-size:12px; color:var(--accent-error); padding:6px 0;">${data.message || 'Erro de conexão'}</div>`;
+            container.innerHTML = `<div style="font-size:12px; color:var(--accent-error); padding:6px 0;">${escapeHTML(data.message || 'Erro de conexão')}</div>`;
         }
     });
 }
@@ -1170,8 +1206,8 @@ function loadDbConnections() {
                 item.className = 'sidebar-btn';
                 item.style.justifyContent = 'space-between';
                 item.innerHTML = `
-                    <span onclick="connectDb('${conn.id}', '${conn.name}')" style="display:flex; align-items:center; gap:6px; flex:1;">🗄️ ${conn.name}</span>
-                    <span onclick="editDbConnection('${conn.id}', '${conn.name}', '${conn.driver}', '${conn.host}', '${conn.port}', '${conn.username}', '${conn.database}')" style="cursor:pointer;" title="Editar">⚙️</span>
+                    <span onclick="connectDb(${jsArg(conn.id)}, ${jsArg(conn.name)})" style="display:flex; align-items:center; gap:6px; flex:1;">🗄️ ${escapeHTML(conn.name)}</span>
+                    <span onclick="editDbConnection(${jsArg(conn.id)}, ${jsArg(conn.name)}, ${jsArg(conn.driver)}, ${jsArg(conn.host)}, ${jsArg(conn.port)}, ${jsArg(conn.username)}, ${jsArg(conn.database)})" style="cursor:pointer;" title="Editar">⚙️</span>
                 `;
                 list.appendChild(item);
             });
@@ -1389,7 +1425,7 @@ function runSql() {
                 // Build columns header
                 let thead = '<tr>';
                 data.columns.forEach(col => {
-                    thead += `<th>${col}</th>`;
+                    thead += `<th>${escapeHTML(col)}</th>`;
                 });
                 thead += '</tr>';
                 table.querySelector('thead').innerHTML = thead;
@@ -1426,7 +1462,7 @@ function runSql() {
 
 function htmlEscape(str) {
     if (typeof str !== 'string') return String(str);
-    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return escapeHTML(str);
 }
 
 // Terminal Operations
@@ -1622,7 +1658,7 @@ async function renderSaveAsTree(path) {
             const row = document.createElement('div');
             row.style.cursor = 'pointer';
             row.style.padding = '4px 8px';
-            row.innerHTML = `<span>📁 ${file.name}</span>`;
+            row.innerHTML = `<span>📁 ${escapeHTML(file.name)}</span>`;
             
             row.addEventListener('click', () => {
                 currentSaveAsPath = file.path.replace(/\\/g, '/');
@@ -1636,7 +1672,7 @@ async function renderSaveAsTree(path) {
             container.innerHTML = '<div style="padding: 10px; color: var(--text-muted);">Nenhuma pasta encontrada</div>';
         }
     } catch (err) {
-        container.innerHTML = `<div style="padding: 10px; color: red;">Erro: ${err.message}</div>`;
+        container.innerHTML = `<div style="padding: 10px; color: red;">Erro: ${escapeHTML(err.message)}</div>`;
     }
 }
 
@@ -1805,8 +1841,8 @@ function renderSSHConnections() {
         div.style.display = 'flex';
         div.style.gap = '4px';
         div.innerHTML = `
-            <button class="sidebar-btn" style="flex:1;" onclick="openSSHTerminal('${conn.id}', '${htmlEscape(conn.name)}')">🔌 ${htmlEscape(conn.name)}</button>
-            <button class="btn" style="padding: 4px 8px;" onclick="editSSHConnection('${conn.id}')">✏️</button>
+            <button class="sidebar-btn" style="flex:1;" onclick="openSSHTerminal(${jsArg(conn.id)}, ${jsArg(conn.name)})">🔌 ${htmlEscape(conn.name)}</button>
+            <button class="btn" style="padding: 4px 8px;" onclick="editSSHConnection(${jsArg(conn.id)})">✏️</button>
         `;
         container.appendChild(div);
     });
@@ -1970,7 +2006,7 @@ window.runSSHCmd = function(cmd) {
     const pathInd = document.getElementById('ssh-terminal-path-indicator');
     
     if (cmd !== '') {
-        outputArea.innerHTML += `<div class="terminal-line"><span style="color:var(--accent);">${pathInd.innerText}</span> $ ${htmlEscape(cmd)}</div>`;
+        outputArea.innerHTML += `<div class="terminal-line"><span style="color:var(--accent);">${escapeHTML(pathInd.innerText)}</span> $ ${htmlEscape(cmd)}</div>`;
         outputArea.scrollTop = outputArea.scrollHeight;
     }
     
@@ -2117,7 +2153,7 @@ window.updateKodeWebLite = function(btn) {
     btn.innerText = 'Atualizando...';
     btn.disabled = true;
     
-    fetch('api/system.php?action=update_kodeweb')
+    fetch('api/system.php?action=update_kodeweb', { method: 'POST' })
     .then(res => res.json())
     .then(data => {
         if (data.success) {
